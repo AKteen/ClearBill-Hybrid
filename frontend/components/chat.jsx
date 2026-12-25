@@ -4,8 +4,8 @@ import { motion } from "framer-motion";
 import { Building2, CalendarDays, Coins, ExternalLink, Hash } from "lucide-react";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Clio } from "@/components/ui/clio";
 import { FileTile } from "@/components/ui/file-upload";
-import { LogoIcon } from "@/components/ui/logo";
 import { Notice } from "@/components/ui/notice";
 import { errorText, openInvoiceFile } from "@/lib/api";
 import { formatAmount } from "@/lib/amount";
@@ -21,10 +21,10 @@ export function UserBubble({ filename }) {
   );
 }
 
-export function AiMessage({ children }) {
+export function AiMessage({ children, auditing = false }) {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: "easeOut" }} className="flex items-start gap-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-raised"><LogoIcon className="size-6" alt="ClearBill AI" /></span>
+      <Clio size={36} auditing={auditing} />
       {children}
     </motion.div>
   );
