@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowUp, BarChart3, CheckCircle2, Clock, FileText, LogOut, Paperclip, Settings, SquarePen, UploadCloud } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { Clio } from "../../components/ui/clio";
 import { DropOverlay } from "../../components/ui/file-upload";
 import { Logo } from "../../components/ui/logo";
 import { Notice } from "../../components/ui/notice";
@@ -255,11 +254,6 @@ export default function DashboardLayout({ children }) {
             </button>
           </div>
         </main>
-        {pathname !== NEW_CHAT && (
-          <div className="pointer-events-none fixed bottom-28 right-6 z-30 hidden md:block">
-            <div className="pointer-events-auto"><Clio size={64} auditing={auditing} /></div>
-          </div>
-        )}
       </div>
     </DashboardContext.Provider>
   );

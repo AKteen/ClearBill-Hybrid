@@ -34,7 +34,7 @@ export default function NewChatPage() {
       )}
       {upload && <UserBubble filename={upload.filename} />}
       {upload && (
-        <AiMessage key={upload.error ? "error" : "progress"} auditing={!!upload.invoiceId && !upload.error}>
+        <AiMessage key={upload.error ? "error" : "progress"} working={!upload.error}>
           {upload.error
             ? <Notice className="max-w-lg rounded-2xl">{upload.error}</Notice>
             : <FileProgress name={upload.filename} progress={upload.progress} auditing={!!upload.invoiceId} />}

@@ -77,9 +77,11 @@ def _for_viewer(invoice: dict, user: dict) -> dict:
     visible.pop("agent_trace", None)
     visible.pop("extraction_confidence", None)
     visible.pop("audit_events", None)
+    audit = invoice.get("audit_result") or {}
     visible["audit_result"] = {
         "reasoning": _employee_reasoning(invoice),
-        "not_invoice": bool((invoice.get("audit_result") or {}).get("not_invoice")),
+        "summary": audit.get("summary") or _employee_reasoning(invoice),
+        "not_invoice": bool(audit.get("not_invoice")),
     }
     return visible
 
