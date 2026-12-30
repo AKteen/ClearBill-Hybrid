@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Building2, CalendarDays, Coins, ExternalLink, Hash, Sparkles } from "lucide-react";
+import { Building2, CalendarDays, Coins, ExternalLink, FileWarning, Hash } from "lucide-react";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Clio } from "@/components/ui/clio";
 import { FileTile } from "@/components/ui/file-upload";
 import { Notice } from "@/components/ui/notice";
 import { errorText, openInvoiceFile } from "@/lib/api";
@@ -20,10 +21,10 @@ export function UserBubble({ filename }) {
   );
 }
 
-export function AiMessage({ children }) {
+export function AiMessage({ children, auditing = false, working = false }) {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: "easeOut" }} className="flex items-start gap-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-raised text-accent"><Sparkles className="size-[18px]" aria-label="ClearBill AI" /></span>
+      <Clio size={36} working={working || auditing} />
       {children}
     </motion.div>
   );
@@ -37,7 +38,9 @@ export function AuditCard({ invoice }) {
   const { id, compliance_score, extracted_data, audit_result, status, ai_recommendation } = invoice;
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
-  const notes = (audit_result?.reasoning || "").split(" | ").filter(Boolean);
+  const isNotInvoice = Boolean(audit_result?.not_invoice);
+  const summary = (audit_result?.summary || "").trim();
+  const notes = (audit_result?.reasoning || "").split(" | ").filter((note) => note && note !== summary);
 
   async function viewInvoice() {
     if (opening) return;
@@ -46,19 +49,38 @@ export function AuditCard({ invoice }) {
     try {
       await openInvoiceFile(id);
     } catch (err) {
-      setOpenError(err.message || errorText(err, "Could not open the invoice"));
+      setOpenError(err.message || errorText(err, "Could not open the file"));
     } finally {
       setOpening(false);
     }
   }
 
+  if (isNotInvoice) {
+    return (
+      <article className="w-full min-w-0 max-w-xl rounded-2xl bg-surface p-4 sm:p-5">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-raised px-2.5 py-1 text-xs font-semibold text-content">
+          <FileWarning className="size-3.5 text-muted" aria-hidden />
+          Not an invoice
+        </div>
+        <p className="mt-3 text-sm leading-relaxed text-content">
+          {summary || "This file is not an invoice. It was saved, and no audit was run."}
+        </p>
+        <Button variant="outline" size="sm" loading={opening} onClick={viewInvoice} className="mt-4">
+          {!opening && <ExternalLink aria-hidden />}
+          {opening ? "Opening file..." : "View file"}
+        </Button>
+        {openError && <Notice className="mt-3">{openError}</Notice>}
+      </article>
+    );
+  }
+
   return (
     <article className="w-full min-w-0 max-w-xl rounded-2xl bg-surface p-4 sm:p-5">
       <div className="flex items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <StatusBadge status={status} />
-          <p className="mt-2.5 text-[13px] text-muted">
-            AI recommends <span className="font-semibold text-content">{ai_recommendation || "review"}</span>. An admin still has to decide.
+          <p className="mt-2.5 text-sm leading-relaxed text-content">
+            {summary || `AI recommends ${ai_recommendation || "review"}. An admin still has to decide.`}
           </p>
         </div>
         <div className="shrink-0 text-right">

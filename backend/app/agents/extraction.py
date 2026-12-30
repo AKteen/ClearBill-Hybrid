@@ -26,7 +26,7 @@ You are an invoice data extractor. Return ONLY a JSON object.
   "currency_clues": ["string"],
   "line_items": [{"description": "string", "quantity": 0, "unit_price": 0, "total": 0}],
   "payment_method": "string or null",
-  "is_invoice": true,
+  "is_invoice": false,
   "confidence": 0.0
 }
 
@@ -37,7 +37,7 @@ Rules:
 - currency_mark is that symbol, code, or word exactly as printed, or null.
 - currency_clues are exact quotes that show the seller's country: tax labels and numbers, bank codes, and phone numbers. Leave out Bill To details. Use [] if there are none.
 - Amounts are numbers. confidence is your own 0 to 1 estimate that the fields are correct.
-- is_invoice describes the type of document only. It is true for any invoice, bill, or receipt, even one marked sample, test, or draft. It is false for other documents, such as a resume, letter, or contract.
+- is_invoice describes the type of document only. Set it to true ONLY for an actual invoice, bill, or purchase receipt (including sample/test/draft invoices). Set it to false for anything else: ID cards, certificates, resumes, letters, forms, screenshots, photos, or blank/unreadable pages.
 """
 
 
@@ -45,44 +45,63 @@ def extract_invoice(file_bytes: bytes, file_type: str) -> dict:
     file_type = (file_type or "").lower()
     tokens = 0
     text = ""
+    from_image = file_type != "pdf"
     if file_type == "pdf":
         text = _pdf_text(file_bytes)
-        parsed, used_tokens, raw = _extract_text(text)
-        tokens += used_tokens
-        branch = "text"
+        # Image-only or sparse PDFs (like scanned IDs) must go straight to vision;
+        # sending empty text to the text LLM hallucinates is_invoice=true.
+        if len(text) >= 25:
+            parsed, used_tokens, raw = _extract_text(text)
+            tokens += used_tokens
+            branch = "text"
+        else:
+            image = _pdf_png(file_bytes)
+            if image:
+                parsed, used_tokens, raw = _extract_vision(image, "image/png")
+                tokens += used_tokens
+                branch = "vision_pdf"
+                from_image = True
+            else:
+                parsed, raw, branch = None, "", "empty_pdf"
     else:
         parsed, used_tokens, raw = _extract_vision(file_bytes, _mime(file_type))
         tokens += used_tokens
         branch = "vision"
-    from_image = file_type != "pdf"
 
     issues = _sanity_issues(parsed)
     confidence = _confidence(parsed, issues)
-    # "Not an invoice" ends the audit, so it needs a second reading that agrees.
-    if parsed is None or confidence < CONFIDENCE_FLOOR or issues or not parsed.is_invoice:
-        image = _pdf_png(file_bytes) if file_type == "pdf" else file_bytes
-        mime = "image/png" if file_type == "pdf" else _mime(file_type)
+    # Retry with vision only when the first pass came from PDF text and looks weak or non-invoice.
+    if not from_image and (parsed is None or confidence < CONFIDENCE_FLOOR or issues or not parsed.is_invoice):
+        image = _pdf_png(file_bytes)
         if image:
-            retry, used_tokens, raw = _extract_vision(image, mime)
+            retry, used_tokens, raw = _extract_vision(image, "image/png")
             tokens += used_tokens
             branch = "vision_retry"
             retry_issues = _sanity_issues(retry)
             retry_confidence = _confidence(retry, retry_issues)
-            is_invoice = any(item.is_invoice for item in (parsed, retry) if item is not None)
-            if retry is not None and (parsed is None or retry_confidence >= confidence):
-                parsed = retry
-                from_image = True
-                issues = retry_issues
-                confidence = retry_confidence
-            if parsed is not None:
-                parsed.is_invoice = is_invoice
+            if retry is not None:
+                # Vision sees the actual page layout; if it says not an invoice, do not let
+                # a weak text pass override it back to true.
+                vision_is_invoice = bool(retry.is_invoice)
+                if parsed is None or retry_confidence >= confidence or not vision_is_invoice:
+                    parsed = retry
+                    from_image = True
+                    issues = retry_issues
+                    confidence = retry_confidence
+                if parsed is not None and not vision_is_invoice:
+                    parsed.is_invoice = False
+
+    # Hard guard: if zero core invoice fields were found, it cannot be treated as an invoice.
+    if parsed is not None and parsed.is_invoice and not _has_invoice_evidence(parsed):
+        parsed.is_invoice = False
 
     data = parsed.model_dump() if parsed else {}
     if data:
         data.update(resolve_currency(data, text, from_image))
     low_confidence = parsed is None or confidence < CONFIDENCE_FLOOR or bool(issues)
     outcome = "low_confidence" if low_confidence else "ok"
-    if parsed and not parsed.is_invoice:
+    if parsed is None or not parsed.is_invoice:
+        data["is_invoice"] = False
         outcome = "not_invoice"
         low_confidence = True
     return {
@@ -95,6 +114,17 @@ def extract_invoice(file_bytes: bytes, file_type: str) -> dict:
         "branch": branch,
         "outcome": outcome,
     }
+
+
+def _has_invoice_evidence(parsed: InvoiceExtraction) -> bool:
+    has_identity = any(
+        bool(getattr(parsed, field))
+        for field in ("invoice_number", "vendor_name", "date")
+    )
+    total = safe_float(parsed.amount_total)
+    has_amount = total is not None and total > 0
+    has_items = bool(parsed.line_items)
+    return has_identity or has_amount or has_items
 
 
 def _extract_text(text: str):

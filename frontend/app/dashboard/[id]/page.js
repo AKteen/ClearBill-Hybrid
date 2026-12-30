@@ -19,7 +19,7 @@ export default function InvoiceChatPage({ params }) {
   return (
     <>
       <UserBubble filename={invoice.original_filename || "Invoice"} />
-      <AiMessage key={processing ? "progress" : "result"}>
+      <AiMessage key={processing ? "progress" : "result"} auditing={processing}>
         {processing
           ? <FileProgress name={invoice.original_filename || "Invoice"} progress={100} auditing />
           : <AuditCard invoice={invoice} />}

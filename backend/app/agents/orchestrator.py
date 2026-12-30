@@ -12,6 +12,7 @@ from app.agents.similarity import check_vector_similarity
 from app.agents.vendor import check_vendor
 from app.services.cloudinary import download_stored
 from app.services.events import log_event
+from app.services.groq_client import call_groq_text
 from app.services.supabase import db
 
 
@@ -131,6 +132,14 @@ def audit_invoice(invoice_id: str) -> None:
     if data.get("currency_source") == "unknown":
         data_gaps.insert(0, data["currency_note"])
     reasoning = _reasoning(layer1, extraction, investigation)
+    summary = _generate_chat_reply(
+        outcome="completed",
+        filename=invoice.get("original_filename") or "this file",
+        data=data,
+        score=score,
+        ai_recommendation=ai_recommendation,
+        violations=violations,
+    )
 
     update = {
         "extracted_data": data,
@@ -148,6 +157,7 @@ def audit_invoice(invoice_id: str) -> None:
             "violations": violations,
             "signals": anomaly.get("signals") or [],
             "reasoning": reasoning,
+            "summary": summary,
             "validation": layer1,
             "investigation": investigation,
             "data_gaps": data_gaps,
@@ -176,6 +186,11 @@ def audit_invoice(invoice_id: str) -> None:
 
 def _save_not_invoice(invoice: dict, extraction: dict, data: dict, trace: list, started: float) -> None:
     reasoning = "The uploaded file is not an invoice, so the audit stopped."
+    summary = _generate_chat_reply(
+        outcome="not_invoice",
+        filename=invoice.get("original_filename") or "this file",
+        data=data,
+    )
     db().table("documents").update({
         "extracted_data": data,
         "groq_response": extraction.get("raw_response"),
@@ -191,6 +206,7 @@ def _save_not_invoice(invoice: dict, extraction: dict, data: dict, trace: list, 
             "violations": [],
             "signals": [],
             "reasoning": reasoning,
+            "summary": summary,
             "not_invoice": True,
             "validation": [],
             "investigation": {
@@ -221,6 +237,7 @@ def _save_not_invoice(invoice: dict, extraction: dict, data: dict, trace: list, 
 
 
 def mark_failed(invoice_id: str, error: str) -> None:
+    summary = _generate_chat_reply(outcome="failed", filename="this file", error_note=error[:200])
     db().table("documents").update({
         "status": "needs_review",
         "ai_recommendation": "review",
@@ -236,12 +253,69 @@ def mark_failed(invoice_id: str, error: str) -> None:
             "violations": [],
             "signals": [],
             "reasoning": "Audit could not finish. A reviewer needs to read the file.",
+            "summary": summary,
             "low_confidence": True,
             "validation": [],
             "investigation": {"status": "failed", "stop_reason": error[:500]},
             "data_gaps": ["Audit could not finish."],
         },
     }).eq("id", invoice_id).execute()
+
+
+def _generate_chat_reply(
+    outcome: str,
+    filename: str,
+    data: dict | None = None,
+    score: float | None = None,
+    ai_recommendation: str | None = None,
+    violations: list | None = None,
+    error_note: str = "",
+) -> str:
+    data = data or {}
+    violations = violations or []
+
+    if outcome == "not_invoice":
+        fallback = f"{filename} doesn't look like an invoice, so I saved the file and skipped the audit."
+        context = f"Outcome: NOT_INVOICE. File name: {filename}. The file was stored, and no audit checks ran."
+    elif outcome == "failed":
+        fallback = "I couldn't finish auditing this file due to a processing issue, so an admin will review it manually."
+        context = f"Outcome: FAILED. File name: {filename}. Processing failed before audit completed."
+    else:
+        vendor = data.get("vendor_name") or "an unknown vendor"
+        total = data.get("amount_total")
+        currency = data.get("currency") or ""
+        score_txt = f"{round(score)}%" if score is not None else "unscored"
+        rec = ai_recommendation or "review"
+        top_issues = "; ".join(
+            str(v.get("message") or v.get("rule") or v.get("type") or "")
+            for v in violations[:2]
+            if isinstance(v, dict)
+        ).strip("; ")
+        if rec == "reject":
+            fallback = f"I audited {filename} ({score_txt}) and flagged major issues for rejection. An admin will make the final call."
+        elif rec == "approve":
+            fallback = f"I finished auditing {filename} from {vendor} with a {score_txt} score and no issues found. It's ready for an admin to approve."
+        else:
+            fallback = f"I audited {filename} from {vendor} ({score_txt}) and marked it for review. An admin will make the final decision."
+        context = (
+            f"Outcome: AUDIT_DONE. File: {filename}. Vendor: {vendor}. Amount: {total} {currency}. "
+            f"Score: {score_txt}. Recommendation: {rec}. "
+            f"Key issues: {top_issues or 'none'}. Remember an admin always makes the final decision."
+        )
+
+    prompt = (
+        "Write a concise, natural, helpful 1-2 sentence chat reply from Clio, the ClearBill invoice assistant. "
+        "Be direct and professional, no markdown, no bullet points, no emojis, under 35 words.\n\n"
+        f"{context}"
+    )
+    try:
+        result = call_groq_text(prompt, system="You are Clio, ClearBill's concise, professional invoice audit assistant.")
+        text = " ".join((result.get("content") or "").strip().split()).strip('"')
+        if text:
+            return text[:260]
+    except Exception:
+        pass
+    return fallback
 
 
 def _step(trace: list, name: str, fn):
