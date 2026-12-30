@@ -3,6 +3,8 @@ from contextvars import ContextVar
 from supabase import create_client
 
 from app.config import SUPABASE_KEY, SUPABASE_URL
+from app.services.postgres import client as postgres_client
+from app.services.postgres import enabled as postgres_enabled
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -16,6 +18,8 @@ def set_request_token(token: str | None) -> None:
 
 
 def db():
+    if postgres_enabled():
+        return postgres_client
     token = _token.get()
     if not token:
         return supabase

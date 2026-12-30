@@ -4,6 +4,7 @@ python-multipart
 python-dotenv
 cloudinary
 supabase
+psycopg[binary,pool]
 groq
 pymupdf>=1.24.10,<2
 pillow
