@@ -74,16 +74,37 @@ def save_status(user_id: str, status: str) -> None:
     update_profile(user_id, {"membership_status": status})
 
 
+def _lookup_org(client, join_code: str) -> str | None:
+    rows = client.table("organizations").select("id").eq("join_code", join_code).limit(1).execute().data
+    if rows:
+        return rows[0]["id"]
+    return None
+
+
 def org_for_code(join_code: str) -> str:
-    try:
-        rows = db().table("organizations").select("id").eq("join_code", join_code).limit(1).execute().data
-        if rows:
-            return rows[0]["id"]
-    except Exception as exc:
-        if not missing_schema(exc):
-            raise
-        if join_code == DEFAULT_JOIN_CODE:
-            return DEFAULT_ORG_ID
+    """Resolve a join code for unauthenticated signup.
+
+    Register has no user session, so an RLS-scoped client can hide organizations.
+    DATABASE_URL bypasses RLS. If that lookup misses, retry with the service role.
+    """
+    clients = [db()]
+    if clients[0] is not supabase:
+        clients.append(supabase)
+
+    last_error: Exception | None = None
+    for client in clients:
+        try:
+            found = _lookup_org(client, join_code)
+            if found:
+                return found
+        except Exception as exc:
+            last_error = exc
+            if missing_schema(exc) and join_code == DEFAULT_JOIN_CODE:
+                return DEFAULT_ORG_ID
+            if client is clients[-1] and not missing_schema(exc):
+                raise
+    if last_error and not missing_schema(last_error):
+        raise last_error
     raise HTTPException(status_code=400, detail="Organization join code was not found")
 
 
